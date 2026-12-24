@@ -121,5 +121,10 @@ for _ in $(seq 120); do
   sleep 5
 done
 [[ "$phase" == Healthy ]] || die "Rollout в состоянии '${phase:-нет}'. Смотри: make status и RUNBOOK.md"
-ok "Модель в проде"
+for _ in $(seq 60); do
+  curl -sf -o /dev/null -H "x-api-key: $(cat "$WORK/api-key-loadtest")" "$GATEWAY_URL/v1/models" && gateway=ready && break
+  sleep 5
+done
+[[ "${gateway:-}" == ready ]] || die "Модель работает, но шлюз не отвечает: kubectl -n envoy-gateway-system get pods"
+ok "Модель в проде и отвечает через шлюз"
 scripts/urls.sh

@@ -123,7 +123,7 @@ make promote VERSION=v1.1.0       # CI: приёмка, eval, образ, под
 make merge PR=1                   # номер напечатал make promote; можно слить и в браузере
 ```
 
-Дальше всё идёт само, около четырёх минут:
+Дальше всё идёт само, минут шесть:
 
 1. Argo CD видит коммит и сначала греет новый образ на узлах (DaemonSet `llm-prepull`).
 2. Rollouts поднимает под новой версии и отдаёт ему 10% запросов.
@@ -293,8 +293,13 @@ histogram_quantile(0.95, sum by (le) (rate(vllm:request_prompt_tokens_bucket[5m]
 
 ### Частые вопросы
 
-**Канарейка встала на паузу с Inconclusive.** Нет трафика, анализу не на чем считать. Запусти `make traffic`, потом
-`kubectl argo rollouts promote llm -n llm`.
+**Канарейка встала на паузу с Inconclusive.** Не было трафика, анализу не на чем считать. Запусти `make traffic` и
+начни канарейку заново. Команда `promote` тут не подходит: она пустит непроверенную версию дальше.
+
+```bash
+kubectl argo rollouts abort llm -n llm
+kubectl argo rollouts retry rollout llm -n llm
+```
 
 **Можно ли выкатить вторую версию, пока идёт первая?** Можно, но на ноутбуке с vLLM не стоит: одновременно живут три версии по 4 ГБ.
 
