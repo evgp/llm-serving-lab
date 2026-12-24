@@ -1,0 +1,39 @@
+# Запасной способ для кластеров без Image Volumes: initContainer копирует веса в emptyDir.
+# Цена: веса лежат на узле дважды, и каждый старт пода тратит время на копирование.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+patches:
+  - target: { kind: Rollout, name: llm }
+    patch: |
+      - op: add
+        path: /spec/template/spec/volumes/-
+        value:
+          name: models
+          emptyDir: { sizeLimit: 2Gi }
+      - op: add
+        path: /spec/template/spec/initContainers
+        value:
+          - name: copy-weights
+            image: weights-init
+            command: [sh, -c, "cp /weights/* /models/ && ls -l /models"]
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities: { drop: [ALL] }
+            resources:
+              requests: { cpu: 100m, memory: 64Mi }
+              limits: { memory: 1Gi }
+            volumeMounts:
+              - { name: models, mountPath: /models }
+  - target: { kind: DaemonSet, name: llm-prepull }
+    patch: |
+      - op: add
+        path: /spec/template/spec/initContainers
+        value:
+          - name: weights-image
+            image: weights-init
+            command: ["true"]
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities: { drop: [ALL] }

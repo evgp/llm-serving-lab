@@ -1,0 +1,39 @@
+# Предзагрузка образов на каждый GPU-узел. Образ движка весит гигабайты, и без кеша
+# холодный старт тратит минуты только на скачивание.
+# sync-wave -1: Argo CD сначала дожидается, пока новые образы окажутся на узлах,
+# и только потом обновляет Rollout.
+# Какие именно образы греть, дополняют компоненты weights-*.
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: llm-prepull
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  selector:
+    matchLabels: { app: llm-prepull }
+  template:
+    metadata:
+      labels: { app: llm-prepull }
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 1
+      nodeSelector:
+        nvidia.com/gpu.present: "true"
+      tolerations:
+        - { key: nvidia.com/gpu, operator: Equal, value: "true", effect: NoSchedule }
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: engine-image
+          image: engine
+          command: [sleep, infinity]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          resources:
+            requests: { cpu: 1m, memory: 8Mi }
+            limits: { memory: 64Mi }

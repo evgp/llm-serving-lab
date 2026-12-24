@@ -1,0 +1,48 @@
+# Метрики llm:* общие для обоих движков, их считают components/engine-*/rules.yaml.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: llm-alerts
+spec:
+  groups:
+    - name: llm-alerts
+      rules:
+        - alert: LLMHighTTFT
+          expr: max(llm:ttft_seconds:p95) > 5
+          for: 5m
+          labels: { severity: warning }
+          annotations:
+            summary: "TTFT p95 {{ $value | printf \"%.1f\" }} с, цель 5 с"
+            description: "Пользователи долго ждут первый токен. RUNBOOK.md, сценарий 5."
+        - alert: LLMQueueGrowingAtMaxReplicas
+          expr: |
+            sum(llm:requests_waiting) > 2
+            and on() max(kube_horizontalpodautoscaler_status_current_replicas{namespace="llm"})
+              >= max(kube_horizontalpodautoscaler_spec_max_replicas{namespace="llm"})
+          for: 3m
+          labels: { severity: critical }
+          annotations:
+            summary: "Очередь {{ $value }} запросов, а реплик уже максимум"
+            description: "KEDA больше не поможет: поднимать maxReplicaCount, квоту узлов или резать трафик."
+        - alert: LLMKVCacheNearFull
+          expr: max(llm:kv_cache_usage_ratio) > 0.95
+          for: 2m
+          labels: { severity: warning }
+          annotations:
+            summary: "KV cache заполнен на {{ $value | humanizePercentage }}"
+            description: "Новые запросы ждут или вытесняют старые. RUNBOOK.md, сценарий 5."
+        - alert: LLMHighErrorRate
+          expr: |
+            sum(rate(envoy_cluster_upstream_rq_xx{envoy_cluster_name=~"httproute/llm/llm/.*",envoy_response_code_class="5"}[5m]))
+              / sum(rate(envoy_cluster_upstream_rq_xx{envoy_cluster_name=~"httproute/llm/llm/.*"}[5m])) > 0.01
+          for: 5m
+          labels: { severity: critical }
+          annotations:
+            summary: "{{ $value | humanizePercentage }} ответов модели с ошибкой 5xx"
+        - alert: LLMDown
+          expr: absent(up{namespace="llm",service="llm-metrics"} == 1)
+          for: 2m
+          labels: { severity: critical }
+          annotations:
+            summary: "Нет ни одной живой реплики модели"
+            description: "RUNBOOK.md, сценарии 1 и 2."

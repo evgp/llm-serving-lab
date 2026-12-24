@@ -1,0 +1,10 @@
+# Намеренно плохой «релиз» движка, чтобы увидеть автоматический откат канарейки.
+# Прослойка портит только пользовательский трафик. Пробы идут мимо неё и проходят,
+# поэтому под выглядит здоровым. Такие поломки ловит только анализ по метрикам.
+ARG ENGINE_IMAGE
+FROM ${ENGINE_IMAGE}
+ARG CHAOS_DELAY_SECONDS=0
+ARG CHAOS_ERROR_RATE=0
+ENV CHAOS_DELAY_SECONDS=${CHAOS_DELAY_SECONDS} CHAOS_ERROR_RATE=${CHAOS_ERROR_RATE}
+COPY --chmod=0555 proxy.py /chaos/proxy.py
+ENTRYPOINT ["/opt/venv/bin/python3", "/chaos/proxy.py", "vllm", "serve"]

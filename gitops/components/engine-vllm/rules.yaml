@@ -1,0 +1,27 @@
+# Приводим метрики vLLM к общим именам llm:*. Дашборд, алерты, KEDA и анализ
+# не знают, какой движок под ними.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: llm-engine-rules
+spec:
+  groups:
+    - name: llm-engine
+      interval: 10s
+      rules:
+        - record: llm:requests_waiting
+          expr: vllm:num_requests_waiting{namespace="llm"}
+        - record: llm:requests_running
+          expr: vllm:num_requests_running{namespace="llm"}
+        - record: llm:kv_cache_usage_ratio
+          expr: vllm:kv_cache_usage_perc{namespace="llm"}
+        - record: llm:ttft_seconds:p95
+          expr: |
+            histogram_quantile(0.95, sum by (le, rollouts_pod_template_hash) (
+              rate(vllm:time_to_first_token_seconds_bucket{namespace="llm"}[2m])))
+        - record: llm:tpot_seconds:p95
+          expr: |
+            histogram_quantile(0.95, sum by (le, rollouts_pod_template_hash) (
+              rate(vllm:request_time_per_output_token_seconds_bucket{namespace="llm"}[2m])))
+        - record: llm:generation_tokens:rate
+          expr: sum by (rollouts_pod_template_hash) (rate(vllm:generation_tokens_total{namespace="llm"}[2m]))

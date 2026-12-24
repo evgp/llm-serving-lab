@@ -1,0 +1,38 @@
+# JSON patch, а не обычное слияние: для Rollout (это CRD) kustomize не знает, что списки
+# контейнеров сливаются по имени, и заменил бы весь контейнер вместе с пробами.
+- op: add
+  path: /spec/template/spec/containers/0/args
+  value:
+    - --model=/models
+    - --served-model-name=qwen2.5-0.5b-instruct
+    - --port=8000
+    - --dtype=bfloat16
+    # KV cache считаем, а не угадываем. Qwen2.5-0.5B на один токен:
+    #   2 (K и V) x 24 слоя x 2 KV-головы x 64 x 2 байта = 12 КиБ
+    # 4 запроса x 2048 токенов x 12 КиБ = 96 МиБ
+    - --max-model-len=2048
+    - --max-num-seqs=4
+    - --kv-cache-memory-bytes=100663296
+    # torch.compile на CPU добавляет минуты к старту, нам он не нужен.
+    - --enforce-eager
+    - --disable-access-log-for-endpoints=/health,/metrics
+- op: add
+  path: /spec/template/spec/containers/0/env
+  value:
+    - { name: HOME, value: /tmp }
+    - { name: HF_HUB_OFFLINE, value: "1" }        # веса только из /models
+    - { name: VLLM_NO_USAGE_STATS, value: "1" }   # телеметрия, egress всё равно закрыт
+    # Столько же потоков, сколько CPU в limits. nobind: иначе каждая реплика
+    # привяжется к одним и тем же ядрам узла.
+    - { name: OMP_NUM_THREADS, value: "2" }
+    - { name: VLLM_CPU_OMP_THREADS_BIND, value: nobind }
+# Обычная RAM нужна и на GPU-узле. Веса сначала читаются с диска в память хоста
+# и только потом уходят в VRAM, плюс page cache и процессы движка. Если дать
+# меньше размера весов, ядро убьёт под при загрузке (OOMKilled), сколько бы
+# памяти ни было на карте. Правило: RAM >= 1.5 x размер весов + память движка.
+# Здесь: веса 1 ГБ, движок на CPU занимает около 4 ГБ вместе с ними.
+- op: add
+  path: /spec/template/spec/containers/0/resources
+  value:
+    requests: { cpu: "1", memory: 4Gi }
+    limits: { cpu: "2", memory: 6Gi }

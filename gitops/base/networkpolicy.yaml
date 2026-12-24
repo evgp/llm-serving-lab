@@ -1,0 +1,33 @@
+# По умолчанию в namespace закрыто всё, включая DNS и выход в интернет.
+# Даже если модель или движок скомпрометированы, данные отправить некуда.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: llm-ingress
+spec:
+  podSelector:
+    matchLabels: { app: llm }
+  policyTypes: [Ingress]
+  ingress:
+    # Запросы пользователей: только от шлюза.
+    - from:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: envoy-gateway-system }
+          podSelector:
+            matchLabels: { gateway.envoyproxy.io/owning-gateway-name: llm-gateway }
+      ports: [{ port: 8000 }]
+    # Второе исключение: Prometheus забирает /metrics.
+    - from:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: monitoring }
+          podSelector:
+            matchLabels: { app.kubernetes.io/name: prometheus }
+      ports: [{ port: 8000 }]

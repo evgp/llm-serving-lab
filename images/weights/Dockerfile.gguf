@@ -1,0 +1,4 @@
+# Веса для llama.cpp: он читает только GGUF, поэтому CI конвертирует проверенный safetensors.
+# Контекст сборки: .work/gguf/<версия>/.
+FROM scratch
+COPY --chmod=0444 model.gguf LICENSE SHA256SUMS /

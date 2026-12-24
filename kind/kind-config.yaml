@@ -1,0 +1,43 @@
+# 1 control-plane + 2 worker. Второй worker изображает отдельный GPU node pool.
+# Kubernetes 1.36+ нужен ради OCI Image Volumes (GA в 1.36).
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+networking:
+  # Порты слушают только localhost: лаба не должна быть видна в локальной сети.
+  apiServerAddress: 127.0.0.1
+containerdConfigPatches:
+  # Адреса реестров containerd берёт из /etc/containerd/certs.d (их создаёт setup.sh).
+  - |-
+    [plugins."io.containerd.cri.v1.images".registry]
+      config_path = "/etc/containerd/certs.d"
+nodes:
+  - role: control-plane
+    image: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+    extraPortMappings:
+      - { containerPort: 30080, hostPort: 18080, listenAddress: 127.0.0.1 }  # шлюз к модели
+      - { containerPort: 30081, hostPort: 18081, listenAddress: 127.0.0.1 }  # Argo CD
+      - { containerPort: 30300, hostPort: 13000, listenAddress: 127.0.0.1 }  # Grafana
+      - { containerPort: 30090, hostPort: 19090, listenAddress: 127.0.0.1 }  # Prometheus
+
+  # Обычный узел: Argo CD, Prometheus, KEDA, шлюз.
+  - role: worker
+    image: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+    labels:
+      node-pool: general
+
+  # «GPU-узел». В облаке такой пул создаёт Karpenter (в AKS это Node Auto Provisioning),
+  # а метку nvidia.com/gpu.present ставит NVIDIA GPU Operator.
+  # Метка притягивает только нужные поды (nodeSelector), taint отталкивает все остальные.
+  - role: worker
+    image: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+    labels:
+      node-pool: gpu
+      nvidia.com/gpu.present: "true"
+    kubeadmConfigPatches:
+      - |
+        kind: JoinConfiguration
+        nodeRegistration:
+          taints:
+            - key: nvidia.com/gpu
+              value: "true"
+              effect: NoSchedule

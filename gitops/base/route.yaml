@@ -1,0 +1,78 @@
+# Наружу открыты только пути OpenAI API. /metrics и служебные эндпоинты движка недоступны.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: llm
+spec:
+  # group и kind можно не писать, но API сам дополнит их внутри списков,
+  # и Argo CD вечно показывал бы OutOfSync.
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: llm-gateway
+      namespace: gateway
+  rules:
+    - matches:
+        - path: { type: PathPrefix, value: /v1/chat/completions }
+        - path: { type: PathPrefix, value: /v1/completions }
+        - path: { type: PathPrefix, value: /v1/models }
+      timeouts:
+        request: 120s        # LLM отвечает долго, стандартных 15 секунд не хватит
+      backendRefs:
+        # Веса меняет Argo Rollouts, Argo CD их игнорирует (см. argocd/application.yaml).
+        # Фильтр с заголовком нужен не только для красоты: с ним Envoy заводит отдельные
+        # счётчики на stable и canary, по ним анализ и сравнивает версии.
+        - group: ""
+          kind: Service
+          name: llm-stable
+          port: 80
+          weight: 100
+          filters:
+            - type: RequestHeaderModifier
+              requestHeaderModifier:
+                set: [{ name: x-llm-track, value: stable }]
+        - group: ""
+          kind: Service
+          name: llm-canary
+          port: 80
+          weight: 0
+          filters:
+            - type: RequestHeaderModifier
+              requestHeaderModifier:
+                set: [{ name: x-llm-track, value: canary }]
+---
+# Кто может войти: ключ в заголовке x-api-key. Сами ключи лежат в Secret,
+# его создаёт setup.sh. В проде секрет приходит из Key Vault через External Secrets.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: SecurityPolicy
+metadata:
+  name: llm-api-keys
+spec:
+  targetRefs:
+    - { group: gateway.networking.k8s.io, kind: HTTPRoute, name: llm }
+  apiKeyAuth:
+    credentialRefs:
+      - { group: "", kind: Secret, name: llm-api-keys }
+    extractFrom:
+      - headers: [x-api-key]
+    forwardClientIDHeader: x-client-id   # имя клиента вместо ключа, по нему считаем лимит
+    sanitize: true                       # сам ключ до модели не доходит
+---
+# Сколько можно: лимит на клиента, чтобы один потребитель не занял всю очередь.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: BackendTrafficPolicy
+metadata:
+  name: llm-rate-limit
+spec:
+  targetRefs:
+    - { group: gateway.networking.k8s.io, kind: HTTPRoute, name: llm }
+  rateLimit:
+    type: Local
+    local:
+      rules:
+        - clientSelectors:
+            - headers: [{ name: x-client-id, type: Exact, value: demo }]
+          limit: { requests: 30, unit: Minute }
+        - clientSelectors:
+            - headers: [{ name: x-client-id, type: Exact, value: loadtest }]
+          limit: { requests: 3000, unit: Minute }

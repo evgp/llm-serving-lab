@@ -1,0 +1,14 @@
+# Argo CD без лишнего: SSO, уведомления и ApplicationSet лабе не нужны.
+dex: { enabled: false }
+notifications: { enabled: false }
+applicationSet: { replicas: 0 }
+configs:
+  params:
+    server.insecure: true          # HTTP на localhost, без самоподписанного сертификата
+  cm:
+    timeout.reconciliation: 30s    # проверять Git каждые 30 секунд, а не 3 минуты
+    timeout.reconciliation.jitter: 0s
+server:
+  service:
+    type: NodePort
+    nodePortHttp: 30081

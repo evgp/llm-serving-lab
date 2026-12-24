@@ -1,0 +1,36 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: llm
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: http://${GIT_NAME}:3000/${GIT_USER}/llm-gitops.git
+    targetRevision: main
+    path: overlays/${OVERLAY}
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: llm
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }
+    retry:
+      limit: 5
+      refresh: true      # при повторе брать свежий коммит: в нём может быть исправление
+    syncOptions:
+      - RespectIgnoreDifferences=true
+      # ServerSideApply=true здесь ломает канарейку: селектор Service для API неделим,
+      # и каждый sync стирал бы из него хеш версии, который дописывает Argo Rollouts.
+      # После этого «10%» трафика превращаются в случайные 50%.
+  ignoreDifferences:
+    # Веса трафика во время релиза меняет Argo Rollouts. Без этого исключения
+    # selfHeal возвращал бы 100/0 из Git и ломал канарейку.
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      jqPathExpressions:
+        - .spec.rules[].backendRefs[].weight
+    # Число реплик меняет KEDA.
+    - group: argoproj.io
+      kind: Rollout
+      jsonPointers:
+        - /spec/replicas

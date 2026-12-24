@@ -1,0 +1,41 @@
+# kube-prometheus-stack, урезанный под ноутбук.
+fullnameOverride: monitoring
+
+# Подбирать ServiceMonitor, PodMonitor и PrometheusRule из всех namespace,
+# а не только с меткой helm-релиза. Частая причина «метрик нет, ошибок тоже нет».
+prometheus:
+  service: { type: NodePort, nodePort: 30090 }
+  prometheusSpec:
+    serviceMonitorSelectorNilUsesHelmValues: false
+    podMonitorSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+    scrapeInterval: 15s
+    evaluationInterval: 15s
+    retention: 1d
+    resources:
+      requests: { cpu: 100m, memory: 400Mi }
+      limits: { memory: 1Gi }
+
+grafana:
+  service: { type: NodePort, nodePort: 30300 }
+  adminPassword: lab-password       # только для локальной лабы
+  defaultDashboardsEnabled: false
+  sidecar:
+    dashboards: { enabled: true, searchNamespace: ALL }
+  grafana.ini:
+    auth.anonymous: { enabled: true, org_role: Viewer }
+
+alertmanager:
+  alertmanagerSpec:
+    resources: { requests: { cpu: 10m, memory: 32Mi } }
+
+# Вебхук проверяет PrometheusRule при создании. В лабе это лишний под и лишние сертификаты.
+prometheusOperator:
+  admissionWebhooks: { enabled: false }
+  tls: { enabled: false }
+
+# В kind эти компоненты слушают только localhost узла, их алерты горели бы всегда.
+kubeControllerManager: { enabled: false }
+kubeScheduler: { enabled: false }
+kubeEtcd: { enabled: false }
+kubeProxy: { enabled: false }

@@ -1,0 +1,136 @@
+# Rollout заменяет Deployment: тот же шаблон пода плюс канареечная стратегия.
+# Аргументы движка и способ монтирования весов добавляют компоненты из ../components.
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata:
+  name: llm
+spec:
+  # replicas здесь нет намеренно: числом реплик управляет KEDA, а не Git.
+  revisionHistoryLimit: 3
+  # Если новая версия не поднялась за это время, релиз прерывается сам.
+  progressDeadlineSeconds: 600
+  progressDeadlineAbort: true
+  selector:
+    matchLabels:
+      app: llm
+  strategy:
+    canary:
+      stableService: llm-stable
+      canaryService: llm-canary
+      # Старая версия ужимается по мере перевода трафика. Иначе в конце релиза
+      # понадобится двойной набор «GPU».
+      dynamicStableScale: true
+      trafficRouting:
+        # Плагин меняет веса в HTTPRoute, поэтому 10% это 10% запросов, а не 10% подов.
+        plugins:
+          argoproj-labs/gatewayAPI:
+            httpRoute: llm
+            namespace: llm
+            disableInProgressLabel: true
+      steps:
+        - setWeight: 10
+        - pause: { duration: 1m }      # копим метрики
+        - analysis:                    # провал: автоматический откат на старую версию
+            templates:
+              - templateName: llm-canary
+            args:
+              - name: canary-hash
+                valueFrom:
+                  podTemplateHashValue: Latest
+        - setWeight: 50
+        - pause: { duration: 1m }
+        # Последний шаг (100%) Rollouts делает сам.
+  template:
+    metadata:
+      labels:
+        app: llm
+    spec:
+      automountServiceAccountToken: false   # модели незачем ходить в Kubernetes API
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 90     # даём дописать длинные ответы
+
+      # Притягиваем под к «GPU-узлу» и разрешаем терпеть его taint. Нужны обе половины:
+      # toleration только разрешает узел, выбирает его nodeSelector.
+      nodeSelector:
+        nvidia.com/gpu.present: "true"
+      tolerations:
+        - key: nvidia.com/gpu
+          operator: Equal
+          value: "true"
+          effect: NoSchedule
+
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+
+      containers:
+        - name: engine
+          image: engine                     # подставляет overlay: реестр@sha256
+          ports:
+            - name: http
+              containerPort: 8000
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          # resources задаёт компонент движка. На настоящем GPU-узле туда добавляют
+          #   limits: { nvidia.com/gpu: 1 }
+          volumeMounts:
+            - { name: models, mountPath: /models, readOnly: true }
+            - { name: shm, mountPath: /dev/shm }
+            - { name: tmp, mountPath: /tmp }
+
+          # 1. Startup: даёт до 5 минут (30 x 10 с) на загрузку весов. Пока она не прошла,
+          # readiness и liveness выключены. Проба просит у модели настоящий токен:
+          # первый запрос к vLLM компилирует ядра и идёт секунд 15, пусть его ждёт
+          # проба, а не пользователь.
+          startupProbe:
+            exec:
+              command:
+                - curl
+                - -sf
+                - --max-time
+                - "55"
+                - -o
+                - /dev/null
+                - -H
+                - "content-type: application/json"
+                - -d
+                - '{"model":"qwen2.5-0.5b-instruct","prompt":"Hi","max_tokens":2}'
+                - http://127.0.0.1:8000/v1/completions
+            periodSeconds: 10
+            failureThreshold: 30
+            timeoutSeconds: 60
+          # 2. Readiness: не отвечает, значит трафик сюда не идёт. Под при этом живёт.
+          readinessProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 2
+          # 3. Liveness: перезапуск только если движок намертво завис (2 минуты молчания).
+          # Делать её строгой опасно: под нагрузкой она убьёт живой под, трафик уйдёт
+          # на соседей, и они упадут следом.
+          livenessProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 20
+            timeoutSeconds: 10
+            failureThreshold: 6
+
+          lifecycle:
+            preStop:
+              # Шлюз узнаёт об удалении пода не мгновенно. Ждём, чтобы не ронять запросы.
+              sleep: { seconds: 10 }
+
+      volumes:
+        # Движок обменивается данными между процессами через /dev/shm. По умолчанию
+        # там 64 МБ, vLLM этого мало. medium: Memory тратит лимит памяти пода.
+        - name: shm
+          emptyDir: { medium: Memory, sizeLimit: 512Mi }
+        # Корневая ФС только для чтения, поэтому кеши пишем сюда.
+        - name: tmp
+          emptyDir: { sizeLimit: 1Gi }

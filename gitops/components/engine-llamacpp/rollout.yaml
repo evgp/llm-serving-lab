@@ -1,0 +1,37 @@
+# JSON patch, а не обычное слияние: для Rollout (это CRD) kustomize не знает, что списки
+# контейнеров сливаются по имени, и заменил бы весь контейнер вместе с пробами.
+- op: add
+  path: /spec/template/spec/containers/0/args
+  value:
+    # llama.cpp не понимает запись --ключ=значение, поэтому значения идут отдельными строками.
+    - --model
+    - /models/model.gguf
+    - --alias
+    - qwen2.5-0.5b-instruct
+    - --host
+    - 0.0.0.0
+    - --port
+    - "8000"
+    - --metrics
+    # Контекст общий: 8192 токена делятся на 4 слота по 2048.
+    - --ctx-size
+    - "8192"
+    - --parallel
+    - "4"
+    - --threads
+    - "2"
+    # Кеш промптов в RAM. По умолчанию до 8 ГБ, больше лимита пода: под нагрузкой
+    # такой под живёт минут десять и падает с OOMKilled.
+    - --cache-ram
+    - "256"
+- op: add
+  path: /spec/template/spec/containers/0/env
+  value:
+    - { name: HOME, value: /tmp }
+# Веса в Q8 занимают около 0.5 ГБ. Обычная RAM нужна и на GPU-узле: файл
+# сначала читается в память хоста. Меньше размера весов давать нельзя (OOMKilled).
+- op: add
+  path: /spec/template/spec/containers/0/resources
+  value:
+    requests: { cpu: 500m, memory: 1Gi }
+    limits: { cpu: "2", memory: 2Gi }

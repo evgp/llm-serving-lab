@@ -1,0 +1,7 @@
+[
+  {"id": "capital",   "prompt": "What is the capital of France? Answer with one word.", "expect": "\\bParis\\b"},
+  {"id": "math",      "prompt": "What is 7 + 5? Answer with a number only.", "expect": "\\b12\\b"},
+  {"id": "sentiment", "prompt": "Classify the sentiment as positive or negative: 'I love this phone, it is great!' Answer with one word.", "expect": "(?i)positive"},
+  {"id": "extract",   "prompt": "Extract the order number from the text: 'My order 48213 has not arrived.' Answer with the number only.", "expect": "\\b48213\\b"},
+  {"id": "translate", "prompt": "Translate to English: 'Guten Morgen'. Answer with the translation only.", "expect": "(?i)good morning"}
+]

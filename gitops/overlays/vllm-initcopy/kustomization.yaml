@@ -1,0 +1,16 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: llm
+resources:
+  - ../../base
+components:
+  - ../../components/engine-vllm
+  - ../../components/weights-initcopy
+# Единственное, что меняется от релиза к релизу. Дайджесты пишет ci-promote.sh.
+images:
+  - name: engine
+    newName: localhost:5001/engine-vllm
+    newTag: unset
+  - name: weights-init
+    newName: localhost:5001/weights-init
+    newTag: unset

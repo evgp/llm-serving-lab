@@ -1,0 +1,12 @@
+# При плановом обслуживании узла (kubectl drain, обновление, работа Karpenter)
+# хотя бы одна реплика остаётся живой.
+# С одной репликой drain будет ждать бесконечно. Это честная цена minReplicaCount: 1,
+# в проде держат минимум две.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: llm
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: { app: llm }

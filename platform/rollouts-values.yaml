@@ -1,0 +1,14 @@
+# Argo Rollouts с плагином Gateway API: он умеет делить трафик через HTTPRoute.
+dashboard: { enabled: false }
+controller:
+  replicas: 1
+  trafficRouterPlugins:
+    - name: argoproj-labs/gatewayAPI
+      location: file:///plugins/gatewayapi-plugin
+  volumes:
+    - name: plugin
+      image:
+        reference: "${PLUGIN_IMAGE}"
+        pullPolicy: IfNotPresent
+  volumeMounts:
+    - { name: plugin, mountPath: /plugins, readOnly: true }

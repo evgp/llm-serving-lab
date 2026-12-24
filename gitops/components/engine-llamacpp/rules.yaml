@@ -1,0 +1,35 @@
+# llama.cpp отдаёт меньше метрик, чем vLLM: гистограмм TTFT нет, загрузки KV cache тоже.
+# Недостающее считаем приближённо, имена те же, что у vLLM.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: llm-engine-rules
+spec:
+  groups:
+    - name: llm-engine
+      interval: 10s
+      rules:
+        - record: llm:requests_waiting
+          expr: llamacpp:requests_deferred{namespace="llm"}
+        - record: llm:requests_running
+          expr: llamacpp:requests_processing{namespace="llm"}
+        # Приближение: доля занятых слотов (их 4, см. --parallel).
+        - record: llm:kv_cache_usage_ratio
+          expr: llamacpp:requests_processing{namespace="llm"} / 4
+        # Приближение: (секунды на токен промпта) x (средняя длина промпта).
+        # Это среднее, а не p95, и без ожидания в очереди.
+        - record: llm:ttft_seconds:p95
+          expr: |
+            sum by (rollouts_pod_template_hash) (rate(llamacpp:prompt_seconds_total{namespace="llm"}[2m]))
+              / sum by (rollouts_pod_template_hash) (rate(llamacpp:prompt_tokens_total{namespace="llm"}[2m]))
+              * on() group_left() (
+                  sum(rate(llamacpp:prompt_tokens_total{namespace="llm"}[2m]))
+                  / sum(rate(envoy_cluster_upstream_rq_xx{envoy_cluster_name=~"httproute/llm/llm/.*"}[2m]))
+                )
+        # Приближение: среднее время на токен.
+        - record: llm:tpot_seconds:p95
+          expr: |
+            sum by (rollouts_pod_template_hash) (rate(llamacpp:tokens_predicted_seconds_total{namespace="llm"}[2m]))
+              / sum by (rollouts_pod_template_hash) (rate(llamacpp:tokens_predicted_total{namespace="llm"}[2m]))
+        - record: llm:generation_tokens:rate
+          expr: sum by (rollouts_pod_template_hash) (rate(llamacpp:tokens_predicted_total{namespace="llm"}[2m]))

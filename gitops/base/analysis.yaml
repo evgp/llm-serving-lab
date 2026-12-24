@@ -1,0 +1,75 @@
+# Проверка канарейки по Prometheus. У каждой метрики три исхода:
+#   successCondition выполнено     -> хорошо
+#   failureCondition выполнено     -> плохо, больше failureLimit раз подряд рвёт релиз
+#   ни то ни другое (нет данных)   -> Inconclusive, релиз встаёт на паузу и ждёт человека
+# Тишина в метриках не считается успехом: без трафика канарейку проверить нельзя.
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: llm-canary
+spec:
+  args:
+    - name: canary-hash
+    - name: prometheus
+      value: http://monitoring-prometheus.monitoring:9090
+    - name: canary-cluster         # счётчики Envoy для backendRef номер 1 (llm-canary)
+      value: httproute/llm/llm/rule/0/backend/1
+    - name: stable-cluster
+      value: httproute/llm/llm/rule/0/backend/0
+  metrics:
+    # Доля ответов 5xx меньше 1%.
+    - name: error-rate
+      interval: 20s
+      count: 4
+      failureLimit: 1
+      inconclusiveLimit: 1
+      successCondition: len(result) > 0 && result[0] < 0.01
+      failureCondition: len(result) > 0 && result[0] >= 0.01
+      provider:
+        prometheus:
+          address: "{{args.prometheus}}"
+          query: |
+            (
+              sum(increase(envoy_cluster_upstream_rq_xx{envoy_cluster_name="{{args.canary-cluster}}",envoy_response_code_class="5"}[2m]))
+              or vector(0)
+            )
+            /
+            sum(increase(envoy_cluster_upstream_rq_xx{envoy_cluster_name="{{args.canary-cluster}}"}[2m]))
+    # TTFT самого движка: 95% запросов получают первый токен быстрее 5 секунд.
+    # Для GPU цель была бы 0.5-1 с, здесь модель считает на CPU.
+    # Начинаем на минуту позже остальных: к этому времени из окна в 2 минуты уходит
+    # прогревочный запрос стартовой пробы, у него первый токен идёт секунд 15.
+    - name: ttft-p95
+      initialDelay: 75s
+      interval: 20s
+      count: 4
+      failureLimit: 1
+      inconclusiveLimit: 1
+      successCondition: len(result) > 0 && result[0] < 5
+      failureCondition: len(result) > 0 && result[0] >= 5
+      provider:
+        prometheus:
+          address: "{{args.prometheus}}"
+          query: llm:ttft_seconds:p95{rollouts_pod_template_hash="{{args.canary-hash}}"}
+    # Полная задержка глазами шлюза: канарейка не медленнее старой версии больше чем вдвое.
+    # Сравнение со stable не зависит от скорости ноутбука и ловит тормоза вне движка.
+    - name: latency-vs-stable
+      interval: 20s
+      count: 4
+      failureLimit: 1
+      inconclusiveLimit: 1
+      successCondition: len(result) > 0 && result[0] < 2
+      failureCondition: len(result) > 0 && result[0] >= 2
+      provider:
+        prometheus:
+          address: "{{args.prometheus}}"
+          query: |
+            (
+              sum(rate(envoy_cluster_upstream_rq_time_sum{envoy_cluster_name="{{args.canary-cluster}}"}[2m]))
+              / sum(rate(envoy_cluster_upstream_rq_time_count{envoy_cluster_name="{{args.canary-cluster}}"}[2m]))
+            )
+            /
+            (
+              sum(rate(envoy_cluster_upstream_rq_time_sum{envoy_cluster_name="{{args.stable-cluster}}"}[2m]))
+              / sum(rate(envoy_cluster_upstream_rq_time_count{envoy_cluster_name="{{args.stable-cluster}}"}[2m]))
+            )

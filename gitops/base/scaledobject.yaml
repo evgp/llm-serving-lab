@@ -1,0 +1,45 @@
+# KEDA масштабирует по очереди запросов. CPU и GPU у LLM загружены почти на 100%
+# и при одном клиенте, и при сотне, поэтому о перегрузке они не говорят.
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: llm
+  # Без sync-wave намеренно. Поставить его «после Rollout» нельзя: Argo CD ждал бы конца
+  # всей канарейки и всё это время не принимал бы новые коммиты, даже срочный откат.
+  # При первой установке KEDA минуту пишет, что цели нет, потом находит её сама.
+spec:
+  scaleTargetRef:
+    apiVersion: argoproj.io/v1alpha1
+    kind: Rollout
+    name: llm
+  minReplicaCount: 1
+  maxReplicaCount: 2
+  # Prometheus недоступен: держим 1 реплику, а не масштабируемся вслепую.
+  fallback:
+    failureThreshold: 3
+    replicas: 1
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleUp:
+          stabilizationWindowSeconds: 0
+        scaleDown:
+          # Новая реплика стартует около минуты, поэтому не спешим её убирать.
+          stabilizationWindowSeconds: 120
+  triggers:
+    - type: prometheus
+      metadata:
+        serverAddress: http://monitoring-prometheus.monitoring:9090
+        # Для vLLM это vllm:num_requests_waiting, для llama.cpp llamacpp:requests_deferred.
+        # Общее имя задают recording rules в components/engine-*/rules.yaml.
+        query: sum(llm:requests_waiting)
+        threshold: "2"     # целевая очередь на одну реплику
+    # Заранее известный пик (распродажа, рассылка). Реплика нужна ДО того, как вырастет
+    # очередь: холодный старт длится дольше, чем готов ждать пользователь.
+    # KEDA берёт максимум из всех триггеров.
+    # - type: cron
+    #   metadata:
+    #     timezone: Europe/Berlin
+    #     start: 45 8 * * 5       # пятница 08:45, за 15 минут до старта распродажи
+    #     end: 0 12 * * 5         # пятница 12:00
+    #     desiredReplicas: "2"

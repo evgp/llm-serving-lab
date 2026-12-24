@@ -1,0 +1,77 @@
+# Внутренний API-шлюз на Envoy. Им владеет платформенная команда, а маршруты,
+# ключи и лимиты команда модели описывает у себя (gitops/base/route.yaml).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: gateway
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: EnvoyProxy
+metadata:
+  name: lab
+  namespace: gateway
+spec:
+  provider:
+    type: Kubernetes
+    kubernetes:
+      envoyDeployment:
+        container:
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { memory: 512Mi }
+      envoyService:
+        type: NodePort
+        # Local (по умолчанию) отвечал бы только на узле, где стоит под Envoy.
+        externalTrafficPolicy: Cluster
+        patch:
+          type: StrategicMerge
+          value:
+            spec:
+              ports:
+                - { name: http-80, port: 80, protocol: TCP, targetPort: 10080, nodePort: 30080 }
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: GatewayClass
+metadata:
+  name: envoy
+spec:
+  controllerName: gateway.envoyproxy.io/gatewayclass-controller
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: llm-gateway
+  namespace: gateway
+spec:
+  gatewayClassName: envoy
+  infrastructure:
+    parametersRef: { group: gateway.envoyproxy.io, kind: EnvoyProxy, name: lab }
+  listeners:
+    - name: http
+      protocol: HTTP
+      port: 80
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector:
+            matchLabels: { kubernetes.io/metadata.name: llm }
+---
+# Метрики Envoy: коды ответов и задержка отдельно для stable и canary.
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: envoy-proxy
+  namespace: gateway
+spec:
+  namespaceSelector: { matchNames: [envoy-gateway-system] }
+  selector:
+    matchLabels: { gateway.envoyproxy.io/owning-gateway-name: llm-gateway }
+  podMetricsEndpoints:
+    - port: metrics
+      path: /stats/prometheus
+      interval: 10s
+      metricRelabelings:
+        # Envoy отдаёт тысячи рядов, оставляем нужные.
+        - sourceLabels: [__name__]
+          regex: envoy_cluster_upstream_rq_(xx|time_(sum|count|bucket)|active)|envoy_http_downstream_rq_xx|envoy_http_local_rate_limiter?_.*
+          action: keep

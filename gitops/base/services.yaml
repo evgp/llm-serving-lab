@@ -1,0 +1,28 @@
+# Селекторы stable и canary Argo Rollouts дополняет хешем нужной версии.
+apiVersion: v1
+kind: Service
+metadata:
+  name: llm-stable
+spec:
+  selector: { app: llm }
+  ports: [{ name: http, port: 80, targetPort: http }]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: llm-canary
+spec:
+  selector: { app: llm }
+  ports: [{ name: http, port: 80, targetPort: http }]
+---
+# Только для Prometheus. Вне релиза stable и canary указывают на одни и те же поды,
+# и сбор метрик через них посчитал бы очередь дважды.
+apiVersion: v1
+kind: Service
+metadata:
+  name: llm-metrics
+  labels: { app: llm }
+spec:
+  clusterIP: None
+  selector: { app: llm }
+  ports: [{ name: http, port: 8000, targetPort: http }]

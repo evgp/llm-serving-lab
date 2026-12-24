@@ -1,0 +1,12 @@
+# То же, что Dockerfile.vllm, только для llama.cpp: там в образе нет Python, доустанавливаем.
+ARG ENGINE_IMAGE
+FROM ${ENGINE_IMAGE}
+ARG CHAOS_DELAY_SECONDS=0
+ARG CHAOS_ERROR_RATE=0
+ENV CHAOS_DELAY_SECONDS=${CHAOS_DELAY_SECONDS} CHAOS_ERROR_RATE=${CHAOS_ERROR_RATE}
+USER 0
+RUN apt-get update && apt-get install -y --no-install-recommends python3-minimal libpython3-stdlib \
+ && rm -rf /var/lib/apt/lists/*
+USER 65532:65532
+COPY --chmod=0555 proxy.py /chaos/proxy.py
+ENTRYPOINT ["/usr/bin/python3", "/chaos/proxy.py", "/opt/llama/llama-server"]

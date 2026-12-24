@@ -1,0 +1,4 @@
+# Учит kustomize менять образ не только в containers, но и в volumes[].image.reference.
+images:
+  - { kind: Rollout, path: spec/template/spec/volumes/image/reference }
+  - { kind: DaemonSet, path: spec/template/spec/volumes/image/reference }

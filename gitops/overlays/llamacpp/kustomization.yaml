@@ -1,0 +1,18 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: llm
+resources:
+  - ../../base
+components:
+  - ../../components/engine-llamacpp
+  - ../../components/weights-image-volume
+configurations:
+  - image-volume-refs.yaml
+# Единственное, что меняется от релиза к релизу. Дайджесты пишет ci-promote.sh.
+images:
+  - name: engine
+    newName: localhost:5001/engine-llamacpp
+    newTag: unset
+  - name: weights
+    newName: localhost:5001/weights
+    newTag: unset
