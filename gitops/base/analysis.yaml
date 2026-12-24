@@ -35,8 +35,9 @@ spec:
             )
             /
             sum(increase(envoy_cluster_upstream_rq_xx{envoy_cluster_name="{{args.canary-cluster}}"}[2m]))
-    # TTFT самого движка: 95% запросов получают первый токен быстрее 5 секунд.
-    # Для GPU цель была бы 0.5-1 с, здесь модель считает на CPU.
+    # TTFT самого движка: 95% запросов получают первый токен быстрее 10 секунд.
+    # Запас большой намеренно: на CPU первые запросы новой версии идут по 3-4 секунды,
+    # а запросов в окне мало. Для GPU цель была бы 0.5-1 с.
     # Начинаем на минуту позже остальных: к этому времени из окна в 2 минуты уходит
     # прогревочный запрос стартовой пробы, у него первый токен идёт секунд 15.
     - name: ttft-p95
@@ -45,8 +46,8 @@ spec:
       count: 4
       failureLimit: 1
       inconclusiveLimit: 1
-      successCondition: len(result) > 0 && result[0] < 5
-      failureCondition: len(result) > 0 && result[0] >= 5
+      successCondition: len(result) > 0 && result[0] < 10
+      failureCondition: len(result) > 0 && result[0] >= 10
       provider:
         prometheus:
           address: "{{args.prometheus}}"
